@@ -1,5 +1,5 @@
-import { useId } from 'react'
-import { AccordionItemContext, useAccordionContext } from './AccordionContext'
+import { useId, useMemo } from 'react'
+import { AccordionItemContext, type AccordionItemContextValue, useAccordionContext } from './AccordionContext'
 import type { AccordionItemProps } from './types'
 
 /**
@@ -12,13 +12,11 @@ import type { AccordionItemProps } from './types'
  *  - Pass through `disabled`.
  */
 export function AccordionItem(props: AccordionItemProps) {
-  // TODO: read root context, derive `expanded` from `value`.
-  // TODO: generate stable trigger/content ids (useId).
-  // TODO: provide AccordionItemContext to children.
-  const { expandedValues } = useAccordionContext()
+  const { expandedSet } = useAccordionContext()
   const contentId = useId()
   const triggerId = useId()
-  const itemContextValue = { isExpanded: expandedValues?.includes(props.value) ?? false, contentId, triggerId, disabled: props.disabled, value: props.value }
+  const isExpanded = expandedSet.has(props.value)
+  const itemContextValue: AccordionItemContextValue = useMemo(() => ({ isExpanded, contentId, triggerId, disabled: props.disabled, value: props.value }), [isExpanded, contentId, triggerId, props.disabled, props.value])
 
   return (
     <AccordionItemContext.Provider value={itemContextValue}>

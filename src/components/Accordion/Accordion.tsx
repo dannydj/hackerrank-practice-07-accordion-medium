@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from 'react'
-import { AccordionContext } from './AccordionContext'
+import { useCallback, useMemo, useRef, useState } from 'react'
+import { AccordionContext, type AccordionContextValue } from './AccordionContext'
 import type { AccordionProps } from './types'
 
 /**
@@ -14,68 +14,118 @@ import type { AccordionProps } from './types'
  *    Home / End), wrapping at the ends and skipping disabled items.
  */
 export function Accordion(props: AccordionProps) {
-  // TODO: implement uncontrolled state via useState (seeded from defaultValue).
-  // TODO: detect controlled mode (when `value` is provided) and use it instead.
-  // TODO: implement a `toggle(value)` function that respects `type` and `collapsible`.
-  // TODO: register triggers so keyboard navigation can find them in DOM order.
-  // TODO: provide AccordionContext to children.
+  const { type, onValueChange } = props
+  const collapsible = props.type === 'single' ? props.collapsible : false
   const isControlled = 'value' in props && props.value !== undefined
-  const isSingle = props.type === 'single'
-  const [expandedValues, setExpandedValues] = useState<string | string[] | null | undefined>(props.defaultValue)
-  const triggersMap = useRef<Map<string, HTMLButtonElement>>(new Map())
+  const [internalSingle, setInternalSingle] = useState<string | null>(type === 'single' ? (props.defaultValue ?? null) : null)
+  const [internalMultiple, setInternalMultiple] = useState<string[]>(type === 'multiple' ? (props.defaultValue ?? []) : [])
+  const current = type === 'single' ? (isControlled ? props.value : internalSingle) : isControlled ? props.value : internalMultiple
+  const triggersMap = useRef<Map<string, { el: HTMLButtonElement; disabled: boolean }>>(new Map())
 
-  useEffect(() => {
-    if (isSingle) {
-      if (isControlled) {
-        setExpandedValues(props.value as string)
+  const toggle = useCallback(
+    (accordionValue: string) => {
+      if (type === 'single') {
+        const currentSingle = isControlled ? props.value : internalSingle
+        const isOpen = currentSingle === accordionValue
+        if (isOpen) {
+          if (collapsible) {
+            if (!isControlled) {
+              setInternalSingle(null)
+            }
+            onValueChange?.(null)
+          }
+          return
+        }
+        if (!isControlled) {
+          setInternalSingle(accordionValue)
+        }
+        onValueChange?.(accordionValue)
         return
       }
-      setExpandedValues(props.defaultValue as string)
-      return
-    }
 
-    setExpandedValues(props.defaultValue as string[])
+      const currentMulti = isControlled ? (props.value as string[]) : internalMultiple
+      const newValues = currentMulti.includes(accordionValue) ? currentMulti.filter(x => x !== accordionValue) : [...currentMulti, accordionValue]
+      if (!isControlled) {
+        setInternalMultiple(newValues)
+      }
+      onValueChange?.(newValues)
+    },
+    [type, collapsible, onValueChange, isControlled, internalSingle, internalMultiple]
+  )
+
+  const registerTrigger = useCallback((value: string, element: HTMLButtonElement, disabled: boolean) => {
+    triggersMap.current.set(value, { el: element, disabled: disabled })
   }, [])
 
-  const toggle = (accordionValue: string) => {
-    if (isSingle) {
-      if (expandedValues?.includes(accordionValue) && props.collapsible) {
-        changeValue(null)
+  const unregisterTrigger = useCallback((value: string) => {
+    triggersMap.current.delete(value)
+  }, [])
+
+  const expandedSet = useMemo(() => new Set(Array.isArray(current) ? current : current ? [current] : []), [current])
+
+  const getOrderedItems = useCallback(() => Array.from(triggersMap.current.entries()), [])
+
+  const onKeyDownEvent = useCallback(
+    (event: React.KeyboardEvent<HTMLDivElement>) => {
+      const target = event.target as HTMLElement
+      const triggers = getOrderedItems()
+      const currentIndex = triggers.findIndex(([, t]) => t.el === target)
+
+      if (currentIndex === -1) {
         return
       }
-      changeValue(accordionValue)
-      return
-    }
 
-    if (expandedValues?.includes(accordionValue)) {
-      setExpandedValues(prev => [...(prev as string[])].filter(product => product !== accordionValue))
-      return
-    }
-    const newValues = expandedValues ? expandedValues.concat(accordionValue) : [accordionValue]
-    changeValue(newValues)
-  }
+      const focusAt = (idx: number) => {
+        triggers[idx]?.[1].el.focus()
+        event.preventDefault()
+      }
 
-  const changeValue = (currentValues?: string | string[] | null) => {
-    if (isControlled && props.onValueChange && props.value) {
-      props.onValueChange && props.onValueChange((isSingle ? currentValues : (currentValues as string[])?.concat(props.value)) as string & string[])
-      return
-    }
-    setExpandedValues(currentValues)
-  }
+      const step = (dir: 1 | -1) => {
+        const numberOfTriggers = triggers.length
+        for (let i = 1; i <= numberOfTriggers; i++) {
+          const idx = (currentIndex + dir * i + numberOfTriggers * i) % numberOfTriggers
+          if (!triggers[idx][1].disabled) {
+            return focusAt(idx)
+          }
+        }
+      }
 
-  const registerTrigger = ({ value, element }: { value: string; element: HTMLButtonElement }) => {
-    triggersMap.current.set(value, element)
-  }
+      const firstEnabled = () => {
+        const idx = triggers.findIndex(([, t]) => !t.disabled)
+        if (idx >= 0) {
+          focusAt(idx)
+        }
+      }
 
-  const unregisterTrigger = (value: string) => {
-    triggersMap.current.delete(value)
-  }
+      const lastEnabled = () => {
+        for (let i = triggers.length - 1; i >= 0; i--) {
+          if (!triggers[i][1].disabled) {
+            return focusAt(i)
+          }
+        }
+      }
 
-  const state = { expandedValues, toggle, triggersMap: triggersMap.current, registerTrigger, unregisterTrigger }
+      const events: { [key: string]: () => void } = {
+        ArrowDown: () => step(1),
+        ArrowUp: () => step(-1),
+        Home: () => firstEnabled(),
+        End: () => lastEnabled(),
+      }
+
+      const handler = events[event.key]
+      if (!handler) {
+        return
+      }
+      handler()
+    },
+    [toggle]
+  )
+
+  const ctx: AccordionContextValue = useMemo(() => ({ toggle, registerTrigger, unregisterTrigger, expandedSet }), [toggle, registerTrigger, unregisterTrigger, expandedSet])
 
   return (
-    <AccordionContext.Provider value={state}>
-      <div className={props.className} data-accordion-root={props.value}>
+    <AccordionContext.Provider value={ctx}>
+      <div className={props.className} data-accordion-root='' onKeyDown={onKeyDownEvent}>
         {props.children}
       </div>
     </AccordionContext.Provider>

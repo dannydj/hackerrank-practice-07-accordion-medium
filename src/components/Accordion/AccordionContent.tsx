@@ -13,8 +13,6 @@ import type { AccordionContentProps } from './types'
  *    The tests use queryByText to assert collapsed content is absent.
  */
 export function AccordionContent(props: AccordionContentProps) {
-  // TODO: read item context, return null when not expanded.
-  // TODO: render with role="region", id, aria-labelledby.
   const { isExpanded, contentId, triggerId } = useAccordionItemContext()
 
   if (!isExpanded) {
